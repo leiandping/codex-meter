@@ -35,6 +35,10 @@ internal class Overlay : ApplicationContext {
     long checkedAt;
     [DllImport("user32.dll")]static extern bool DestroyIcon(IntPtr h);
     static Icon Logo(){
+        try{
+            var exeIcon=Icon.ExtractAssociatedIcon(Process.GetCurrentProcess().MainModule.FileName);
+            if(exeIcon!=null)return exeIcon;
+        }catch{}
         using(var bmp=new Bitmap(32,32)){
             using(var g=Graphics.FromImage(bmp)){
                 g.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -241,9 +245,9 @@ internal class Overlay : ApplicationContext {
             catch(Exception ex){Console.Error.WriteLine(ex.Message);Environment.ExitCode=1;}
             return;
         }
-        bool noAuto=args.Length>0&&Array.IndexOf(args,"--no-auto-install")>=0;
+        bool noAuto=args.Length>0&&Array.IndexOf(args,"--no-auto-link")>=0;
         if(!noAuto&&!(args.Length>0&&args[0]=="--quit")){
-            if(Follow.AutoSetupAndHandoffIfNeeded(args))return;
+            Follow.AutoSetupInPlace();
         }
         Placement.SetProcessDpiAwarenessContext(new IntPtr(-4));
         Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);

@@ -5,3 +5,4 @@
 *.ini
 *.txt
 !README.md
+!docs/images/*.png

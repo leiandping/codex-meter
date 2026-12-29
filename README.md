@@ -1,8 +1,32 @@
-# CodexMeter（Codex 余量悬浮栏）
-
-一款面向 **Windows 10/11 版 OpenAI Codex 桌面客户端** 的轻量级**纯单文件便携版**透明悬浮额度状态栏。
+<div align="center">
+  <img src="docs/images/logo.png" width="84" height="84" alt="CodexMeter Logo" />
+  <h1>CodexMeter（Codex 余量悬浮栏）</h1>
+  <p><strong>Windows 10/11 版 OpenAI Codex 桌面客户端纯单文件透明悬浮额度状态栏</strong></p>
+  <p>
+    <a href="https://github.com/leiandping/codex-meter/releases"><img src="https://img.shields.io/github/v/release/leiandping/codex-meter?label=Release&color=2563eb" height="20" alt="Release" /></a>
+    <img src="https://img.shields.io/badge/Platform-Windows%2010%20%7C%2011-0f172a" height="20" alt="Windows 10/11" />
+    <img src="https://img.shields.io/badge/Single%20EXE-~162%20KB-16a34a" height="20" alt="Single EXE" />
+    <img src="https://img.shields.io/badge/Offline%20%26%20Read--Only-Zero%20Deps-6366f1" height="20" alt="Offline & Zero Dependencies" />
+  </p>
+</div>
 
 将 **5 小时（5h）** 与 **7 天（7d）** 剩余额度无感贴合在 Codex 输入框的原生上下文圆环左侧，无需切出界面或手动查询，实时掌握额度余量与重置倒计时。
+
+---
+
+## 效果预览
+
+### 浅色 / 深色主题无感贴合（自动跟随系统与色阶预警）
+
+<p align="center">
+  <img src="docs/images/hero-preview.png" alt="CodexMeter 浅色与深色主题预览" width="100%" />
+</p>
+
+### 原生质感黑色悬停倒计时（WPF DirectWrite 渲染 & 0% 耗尽持久显示）
+
+<p align="center">
+  <img src="docs/images/hover-tooltip.png" alt="CodexMeter 悬停倒计时提示与 0% 预警预览" width="100%" />
+</p>
 
 ---
 
@@ -69,6 +93,7 @@
 ├── Paint.cs           # 透明分层悬浮窗、双圆环绘制与前台智能 Z-Order 层级管理
 ├── Hover.cs           # 基于 WPF DirectWrite 的原生质感黑色悬停提示与倒计时渲染
 ├── CodexMeter.ico     # 多分辨率透明应用图标（16px～256px）
+├── docs/images/       # README 展示效果图与 Logo
 └── build.ps1          # Windows 一键编译脚本（无需外部编译器）
 ```
 

@@ -77,7 +77,7 @@ internal class Meters {
         }
         return m;
     }
-    void Quota(Meters q){
+    internal void Quota(Meters q){
         reported=q.reported;five=q.five;week=q.week;shortReset=q.shortReset;longReset=q.longReset;
     }
     class Cached {public long length;public Meters value;public DateTime modified;}

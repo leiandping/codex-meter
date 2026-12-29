@@ -120,5 +120,89 @@ internal static class Placement {
         rescan=DateTime.UtcNow.AddSeconds(6);
         return result;
     }
+
+    static readonly Regex BannerMatch=new Regex(@"额度已用完|达到使用上限|usage limit|hit your.{0,24}limit|limit.{0,24}reset",RegexOptions.IgnoreCase);
+    static readonly Regex TimeMatch=new Regex(@"\b(\d{1,2}):(\d{2})(?:\s*(AM|PM))?\b",RegexOptions.IgnoreCase);
+    static readonly Regex CnDateMatch=new Regex(@"(\d{1,2})\s*月\s*(\d{1,2})\s*日");
+    static readonly Regex SlashDateMatch=new Regex(@"\b(\d{1,2})/(\d{1,2})\b");
+    static readonly Regex TomorrowMatch=new Regex(@"明天|tomorrow",RegexOptions.IgnoreCase);
+
+    internal static long ParseBannerReset(string text,DateTimeOffset nowLocal){
+        if(string.IsNullOrEmpty(text))return 0;
+        var tm=TimeMatch.Match(text);
+        if(!tm.Success)return 0;
+        int hour,min;
+        if(!int.TryParse(tm.Groups[1].Value,out hour)||!int.TryParse(tm.Groups[2].Value,out min))return 0;
+        if(min<0||min>59)return 0;
+        string ampm=tm.Groups[3].Value;
+        if(!string.IsNullOrEmpty(ampm)){
+            if(hour<1||hour>12)return 0;
+            bool pm=ampm.Equals("PM",StringComparison.OrdinalIgnoreCase);
+            if(pm&&hour<12)hour+=12;
+            else if(!pm&&hour==12)hour=0;
+        }else if(hour<0||hour>23)return 0;
+
+        DateTime baseDate=nowLocal.Date;
+        bool hasExplicitDate=false;
+        var cn=CnDateMatch.Match(text);
+        var sl=cn.Success?null:SlashDateMatch.Match(text);
+        if(cn.Success||(sl!=null&&sl.Success)){
+            var dm=cn.Success?cn:sl;
+            int mo,dy;
+            if(int.TryParse(dm.Groups[1].Value,out mo)&&int.TryParse(dm.Groups[2].Value,out dy)){
+                int yr=nowLocal.Year;
+                try{
+                    var candidate=new DateTime(yr,mo,dy);
+                    if((nowLocal.Date-candidate).TotalDays>180)candidate=new DateTime(yr+1,mo,dy);
+                    baseDate=candidate;
+                    hasExplicitDate=true;
+                }catch{}
+            }
+        }else if(TomorrowMatch.IsMatch(text)){
+            baseDate=nowLocal.Date.AddDays(1);
+            hasExplicitDate=true;
+        }
+
+        var localDt=new DateTime(baseDate.Year,baseDate.Month,baseDate.Day,hour,min,0,DateTimeKind.Local);
+        var target=new DateTimeOffset(localDt);
+        if(!hasExplicitDate&&target<nowLocal.AddMinutes(-1))target=target.AddDays(1);
+        return target.ToUnixTimeSeconds();
+    }
+
+    // Read Codex's rate-limit banner above the composer as a fallback when another device exhausted quota.
+    internal static bool ReadLimitBanner(IntPtr h,Rectangle gap,out long resetAt){
+        resetAt=0;
+        if(h==IntPtr.Zero||gap.IsEmpty)return false;
+        try{
+            var w=Window(h);
+            float scale=GetDpiForWindow(h)/96f;
+            int minTop=Math.Max(w.Top,gap.Y-(int)(340*scale));
+            int maxBottom=gap.Y;
+            var root=AutomationElement.FromHandle(h);
+            var request=new CacheRequest();
+            request.Add(AutomationElement.NameProperty);
+            request.Add(AutomationElement.BoundingRectangleProperty);
+            var cond=new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Text);
+            using(request.Activate()){
+                var els=root.FindAll(TreeScope.Descendants,cond);
+                bool found=false;
+                int bestBottom=-1;
+                long bestReset=0;
+                var nowLocal=DateTimeOffset.Now;
+                foreach(AutomationElement el in els){
+                    var r=Box(el.Cached.BoundingRectangle);
+                    if(r.IsEmpty||!w.Contains(r)||r.Top<minTop||r.Bottom>maxBottom)continue;
+                    string name=el.Cached.Name??"";
+                    if(name.Length<6||name.Length>240)continue;
+                    if(!BannerMatch.IsMatch(name))continue;
+                    found=true;
+                    long parsed=ParseBannerReset(name,nowLocal);
+                    if(parsed>0&&r.Bottom>bestBottom){bestBottom=r.Bottom;bestReset=parsed;}
+                }
+                if(bestReset>0){resetAt=bestReset;return true;}
+                return found;
+            }
+        }catch{return false;}
+    }
 }
 

@@ -101,7 +101,8 @@ internal class Overlay : ApplicationContext {
         return IntPtr.Zero;
     }
     void Watch(){
-        IntPtr h=IntPtr.Zero;Meters value=new Meters();long due=0;
+        IntPtr h=IntPtr.Zero;Meters value=new Meters();long due=0,bannerDue=0;
+        bool bannerLimited=false;long bannerReset=0;
         Rectangle lastGap=Rectangle.Empty,lastWin=Rectangle.Empty;
         uint lastDpi=0;
         bool wasMinimized=false;
@@ -110,7 +111,7 @@ internal class Overlay : ApplicationContext {
             try{
                 if(!paused){
                     if(h!=IntPtr.Zero&&!Placement.IsClientHandle(h)){
-                        h=IntPtr.Zero;lastGap=Rectangle.Empty;lastWin=Rectangle.Empty;lastDpi=0;wasMinimized=false;
+                        h=IntPtr.Zero;lastGap=Rectangle.Empty;lastWin=Rectangle.Empty;lastDpi=0;wasMinimized=false;bannerLimited=false;bannerReset=0;
                     }
                     if(h==IntPtr.Zero)h=Client();
                     if(h!=IntPtr.Zero){
@@ -150,12 +151,35 @@ internal class Overlay : ApplicationContext {
                                     }
                                     catch(Exception e){next.error=e.GetType().Name;due=clock.ElapsedMilliseconds+850;}
                                 }
-                                next.value=value;delay=220;
+                                if(clock.ElapsedMilliseconds>=bannerDue){
+                                    long parsedReset;
+                                    bannerLimited=Placement.ReadLimitBanner(h,next.gap,out parsedReset);
+                                    bannerReset=parsedReset;
+                                    bannerDue=clock.ElapsedMilliseconds+2500;
+                                }
+                                var effective=new Meters();
+                                effective.Quota(value);
+                                if(bannerLimited){
+                                    long nowSec=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                                    if(bannerReset>nowSec){
+                                        if(bannerReset-nowSec<=6*3600){
+                                            effective.five=0;
+                                            if(effective.shortReset<=nowSec||Math.Abs(effective.shortReset-bannerReset)>90)effective.shortReset=bannerReset;
+                                        }else{
+                                            effective.week=0;
+                                            if(effective.longReset<=nowSec||Math.Abs(effective.longReset-bannerReset)>90)effective.longReset=bannerReset;
+                                        }
+                                    }else if(effective.five<0){
+                                        effective.five=0;
+                                    }
+                                    if(effective.reported==default(DateTime))effective.reported=DateTime.UtcNow;
+                                }
+                                next.value=effective;delay=220;
                             }else delay=200;
                         }
                     }
                 }
-            }catch(Exception e){next.error=e.GetType().Name;h=IntPtr.Zero;lastGap=Rectangle.Empty;lastWin=Rectangle.Empty;lastDpi=0;wasMinimized=false;}
+            }catch(Exception e){next.error=e.GetType().Name;h=IntPtr.Zero;lastGap=Rectangle.Empty;lastWin=Rectangle.Empty;lastDpi=0;wasMinimized=false;bannerLimited=false;bannerReset=0;}
             next.tick=clock.ElapsedMilliseconds;snap=next;Thread.Sleep(delay);
         }
     }

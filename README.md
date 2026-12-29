@@ -31,7 +31,7 @@
 
 ## 快速安装与使用（仅需 2 步）
 
-1. 前往本仓库右侧 **[Releases](https://github.com/leiandping/codex-/releases)** 直接下载 **`CodexMeter.exe`**（或下载 `CodexMeter-Windows.zip` 解压）。
+1. 前往本仓库右侧 **[Releases](https://github.com/leiandping/codex-meter/releases)** 直接下载 **`CodexMeter.exe`**（或下载 `CodexMeter-Windows.zip` 解压）。
 2. **双击运行 `CodexMeter.exe`** 即可完成全部配置：
    - 若首次运行触发 Windows SmartScreen 保护提示，点击「更多信息 → 仍要运行」；
    - 程序会自动部署到 `%LOCALAPPDATA%\Programs\CodexMeter\CodexMeter.exe` 并自动开启「跟随 Codex 启停」；

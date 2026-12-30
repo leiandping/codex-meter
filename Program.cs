@@ -124,6 +124,18 @@ internal class Overlay : ApplicationContext {
                         if(!Placement.IsWindowVisible(h)||Placement.IsIconic(h)){
                             // Keep h, lastGap, lastWin and value intact while minimized so restore is instant!
                             wasMinimized=true;
+                            // Once past a reset boundary (+25s so background warmup finishes), quietly refresh cache once
+                            // so restoring Codex shows 5h 100% immediately with zero dash flash.
+                            long nowSec=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+                            bool resetPassed=(value.shortReset>0&&nowSec>=value.shortReset+25)||(value.longReset>0&&nowSec>=value.longReset+25);
+                            bool missingQuota=value.reported==default(DateTime)||value.five<0||value.week<0;
+                            if((resetPassed||missingQuota)&&clock.ElapsedMilliseconds>=due){
+                                try{
+                                    var polled=Meters.Poll();
+                                    if(polled.reported!=default(DateTime)||value.reported==default(DateTime))value=polled;
+                                    due=clock.ElapsedMilliseconds+15000;
+                                }catch{due=clock.ElapsedMilliseconds+15000;}
+                            }
                             next.h=h;next.window=lastWin;next.dpi=lastDpi;next.gap=Rectangle.Empty;next.value=value;
                             delay=150;
                         }else{

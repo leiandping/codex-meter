@@ -67,7 +67,9 @@ internal class Overlay : ApplicationContext {
         }catch{}
         if(autoTheme)dark=SystemDark();
         var menu=new ContextMenuStrip();
-        details.Enabled=false;menu.Items.Add(details);menu.Items.Add(new ToolStripSeparator());
+        details.Enabled=false;menu.Items.Add(details);
+        menu.Items.Add("立即刷新额度",null,delegate{Meters.TriggerLiveRefresh(true);lastKey=null;});
+        menu.Items.Add(new ToolStripSeparator());
         var hide=new ToolStripMenuItem("暂停显示"){CheckOnClick=true};
         hide.CheckedChanged+=delegate{paused=hide.Checked;if(paused){bar.Hide();tip.Hide();}lastKey=null;};
         menu.Items.Add(hide);

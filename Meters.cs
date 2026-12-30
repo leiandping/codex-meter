@@ -1,8 +1,10 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 using System.Globalization;
 
@@ -100,11 +102,12 @@ internal class Meters {
     static string Database(){
         if(dbPath==null||!File.Exists(dbPath)){
             int highest=-1;
-            foreach(string f in Directory.GetFiles(home,"state_*.sqlite")){
-                int v;if(Int32.TryParse(Path.GetFileNameWithoutExtension(f).Substring(6),out v)&&v>highest){dbPath=f;highest=v;}
+            if(Directory.Exists(home)){
+                foreach(string f in Directory.GetFiles(home,"state_*.sqlite")){
+                    int v;if(Int32.TryParse(Path.GetFileNameWithoutExtension(f).Substring(6),out v)&&v>highest){dbPath=f;highest=v;}
+                }
             }
         }
-        if(dbPath==null)throw new FileNotFoundException();
         return dbPath;
     }
     static readonly string cacheFile=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"CodexMeter","quota_cache.txt");
@@ -130,24 +133,188 @@ internal class Meters {
             File.WriteAllText(cacheFile,string.Format(CultureInfo.InvariantCulture,"{0}|{1}|{2}|{3}|{4}",m.five,m.week,m.shortReset,m.longReset,m.reported.ToUniversalTime().Ticks));
         }catch{}
     }
+
+    // Fallback via official local Codex CLI `app-server` (`account/rateLimits/read`) for ephemeral warmups and cross-PC sync.
+    static volatile Meters liveSnapshot;
+    static int liveBusy;
+    static long liveAttemptUtc;
+
+    static string FindCodexCli(){
+        string local=Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        string p1=Path.Combine(local,"Programs","OpenAI","Codex","bin","codex.exe");
+        if(File.Exists(p1))return p1;
+        string binRoot=Path.Combine(local,"OpenAI","Codex","bin");
+        if(Directory.Exists(binRoot)){
+            string best=null;DateTime bestTime=DateTime.MinValue;
+            try{
+                foreach(string dir in Directory.GetDirectories(binRoot)){
+                    string cand=Path.Combine(dir,"codex.exe");
+                    if(File.Exists(cand)){
+                        var t=File.GetLastWriteTimeUtc(cand);
+                        if(t>bestTime){bestTime=t;best=cand;}
+                    }
+                }
+            }catch{}
+            if(best!=null)return best;
+        }
+        string apps=Path.Combine(local,"Microsoft","WindowsApps","codex.exe");
+        if(File.Exists(apps))return apps;
+        string pathEnv=Environment.GetEnvironmentVariable("PATH")??"";
+        foreach(string part in pathEnv.Split(';')){
+            if(string.IsNullOrWhiteSpace(part))continue;
+            try{
+                string cand=Path.Combine(part.Trim(),"codex.exe");
+                if(File.Exists(cand))return cand;
+            }catch{}
+        }
+        return null;
+    }
+
+    static double? GetDouble(Dictionary<string,object> d,string k){
+        object v;
+        if(d==null||!d.TryGetValue(k,out v)||v==null)return null;
+        try{return Convert.ToDouble(v,CultureInfo.InvariantCulture);}catch{return null;}
+    }
+    static long? GetLong(Dictionary<string,object> d,string k){
+        object v;
+        if(d==null||!d.TryGetValue(k,out v)||v==null)return null;
+        try{return Convert.ToInt64(v,CultureInfo.InvariantCulture);}catch{return null;}
+    }
+    static Dictionary<string,object> GetDict(Dictionary<string,object> d,string k){
+        object v;
+        if(d==null||!d.TryGetValue(k,out v))return null;
+        return v as Dictionary<string,object>;
+    }
+
+    internal static Meters QueryLiveCli(){
+        string cli=FindCodexCli();
+        if(cli==null)return null;
+        var psi=new ProcessStartInfo(cli,"app-server --listen stdio:// --forced-login-method chatgpt"){
+            UseShellExecute=false,
+            CreateNoWindow=true,
+            RedirectStandardInput=true,
+            RedirectStandardOutput=true,
+            RedirectStandardError=true,
+            StandardOutputEncoding=Encoding.UTF8,
+            WorkingDirectory=Path.GetDirectoryName(cli)
+        };
+        foreach(string key in new[]{"OPENAI_API_KEY","CODEX_API_KEY","OPENAI_BASE_URL","OPENAI_ORG_ID","OPENAI_PROJECT_ID","CODEX_ACCESS_TOKEN","CODEX_AUTH_JSON","CODEX_THREAD_ID","CODEX_INTERNAL_ORIGINATOR_OVERRIDE"}){
+            if(psi.EnvironmentVariables.ContainsKey(key))psi.EnvironmentVariables.Remove(key);
+        }
+        Process proc=null;
+        try{
+            proc=Process.Start(psi);
+            if(proc==null)return null;
+            var resultBox=new Meters[1];
+            var done=new ManualResetEventSlim(false);
+            var json=new JavaScriptSerializer();
+            var reader=new Thread(()=>{
+                try{
+                    string line;
+                    while((line=proc.StandardOutput.ReadLine())!=null){
+                        if(line.Length==0||line[0]!='{')continue;
+                        var msg=json.DeserializeObject(line) as Dictionary<string,object>;
+                        if(msg==null)continue;
+                        long? id=GetLong(msg,"id");
+                        if(id==1){
+                            try{
+                                proc.StandardInput.WriteLine("{\"method\":\"initialized\"}");
+                                proc.StandardInput.WriteLine("{\"id\":2,\"method\":\"account/rateLimits/read\",\"params\":{}}");
+                                proc.StandardInput.Flush();
+                            }catch{break;}
+                        }else if(id==2){
+                            var res=GetDict(msg,"result");
+                            var byId=GetDict(res,"rateLimitsByLimitId");
+                            var lim=GetDict(byId,"codex")??GetDict(res,"rateLimits");
+                            if(lim!=null){
+                                var m=new Meters();
+                                foreach(var win in new[]{GetDict(lim,"primary"),GetDict(lim,"secondary")}){
+                                    if(win==null)continue;
+                                    double? used=GetDouble(win,"usedPercent");
+                                    long? mins=GetLong(win,"windowDurationMins");
+                                    long? rst=GetLong(win,"resetsAt");
+                                    if(!used.HasValue||!mins.HasValue)continue;
+                                    if(mins.Value==300){m.five=Left(used.Value);m.shortReset=rst??0;}
+                                    if(mins.Value==10080){m.week=Left(used.Value);m.longReset=rst??0;}
+                                }
+                                if(m.five>=0||m.week>=0){
+                                    m.reported=DateTime.UtcNow;
+                                    resultBox[0]=m;
+                                }
+                            }
+                            done.Set();
+                            break;
+                        }
+                    }
+                }catch{}finally{done.Set();}
+            }){IsBackground=true};
+            reader.Start();
+            proc.StandardInput.WriteLine("{\"id\":1,\"method\":\"initialize\",\"params\":{\"clientInfo\":{\"name\":\"codex_meter\",\"title\":\"CodexMeter\",\"version\":\"1.0.0\"},\"capabilities\":{\"experimentalApi\":true}}}");
+            proc.StandardInput.Flush();
+            done.Wait(12000);
+            try{proc.StandardInput.Close();}catch{}
+            return resultBox[0];
+        }catch{
+            return null;
+        }finally{
+            if(proc!=null){
+                try{if(!proc.HasExited)proc.Kill();}catch{}
+                try{proc.Dispose();}catch{}
+            }
+        }
+    }
+
+    internal static void TriggerLiveRefresh(bool force){
+        long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        if(!force&&now-Interlocked.Read(ref liveAttemptUtc)<35)return;
+        if(Interlocked.CompareExchange(ref liveBusy,1,0)!=0)return;
+        Interlocked.Exchange(ref liveAttemptUtc,now);
+        var t=new Thread(()=>{
+            try{
+                var fresh=QueryLiveCli();
+                if(fresh!=null&&fresh.reported!=default(DateTime)){
+                    liveSnapshot=fresh;
+                    SavePersisted(fresh);
+                }
+            }catch{}finally{
+                Interlocked.Exchange(ref liveBusy,0);
+            }
+        }){IsBackground=true};
+        t.Start();
+    }
+
     public static Meters Poll(){
         var m=new Meters();
-        var latest=Query(Database(),"SELECT rollout_path FROM threads WHERE source IN ('vscode','cli') AND archived=0 ORDER BY updated_at DESC LIMIT 20");
-        foreach(string path in latest){
+        string db=Database();
+        if(db!=null){
             try{
-                var item=Read(path);if(item==null)continue;
-                if(item.reported>m.reported)m.Quota(item);
+                var latest=Query(db,"SELECT rollout_path FROM threads WHERE source IN ('vscode','cli') AND archived=0 ORDER BY updated_at DESC LIMIT 20");
+                foreach(string path in latest){
+                    try{
+                        var item=Read(path);if(item==null)continue;
+                        if(item.reported>m.reported)m.Quota(item);
+                    }catch(IOException){}catch(UnauthorizedAccessException){}
+                }
             }catch(IOException){}catch(UnauthorizedAccessException){}
         }
-        if(m.reported==default(DateTime)){
-            var saved=LoadPersisted();
-            if(saved!=null)m.Quota(saved);
-        }else{
-            SavePersisted(m);
-        }
+        var saved=LoadPersisted();
+        if(saved!=null&&saved.reported>m.reported)m.Quota(saved);
+        var live=liveSnapshot;
+        if(live!=null&&live.reported>m.reported)m.Quota(live);
+        if(m.reported!=default(DateTime)&&(saved==null||m.reported>saved.reported))SavePersisted(m);
+
         long now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         if(m.shortReset>0&&now>=m.shortReset)m.five=-1;
         if(m.longReset>0&&now>=m.longReset)m.week=-1;
+
+        long lastAttempt=Interlocked.Read(ref liveAttemptUtc);
+        if(m.five<0||m.week<0){
+            // Local rollout is missing or expired (e.g. after ephemeral warmup or on another PC).
+            if(now-lastAttempt>=35)TriggerLiveRefresh(false);
+        }else if(now-lastAttempt>=300&&(DateTime.UtcNow-m.reported).TotalSeconds>=90){
+            // Gentle cross-device sync every 5 minutes when no local chat has updated recently.
+            TriggerLiveRefresh(false);
+        }
         return m;
     }
 }
